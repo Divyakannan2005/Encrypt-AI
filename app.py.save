@@ -1,0 +1,147 @@
+
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+import sqlite3
+import os
+import numpy as np
+from sklearn.linear_model import LinearRegression
+
+app = Flask(__name__)
+CORS(app)
+
+print("Flask Starting...")
+
+# =========================
+# DATABASE CONFIGURATION
+# =========================
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "energy.db")
+
+
+# =========================
+# INIT DATABASE
+# =========================
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS energy_data (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            month TEXT,
+            units INTEGER,
+            bill INTEGER
+        )
+    """)
+
+    conn.commit()
+    conn.close()
+
+
+# =========================
+# INSERT SAMPLE DATA
+# =========================
+def insert_sample_data():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT COUNT(*) FROM energy_data")
+    count = cursor.fetchone()[0]
+
+    if count == 0:
+        data = [
+            ("Jan", 120, 800),
+            ("Feb", 150, 950),
+            ("Mar", 180, 1100),
+            ("Apr", 200, 1300),
+        ]
+
+        cursor.executemany(
+            "INSERT INTO energy_data (month, units, bill) VALUES (?, ?, ?)",
+            data
+        )
+
+    conn.commit()
+    conn.close()
+
+
+# =========================
+# ML MODEL TRAINING
+# =========================
+def train_model():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT units, bill FROM energy_data")
+    data = cursor.fetchall()
+
+    conn.close()
+
+    if len(data) < 2:
+        return None
+
+    X = np.array([row[0] for row in data]).reshape(-1, 1)
+    y = np.array([row[1] for row in data])
+
+    model = LinearRegression()
+    model.fit(X, y)
+
+    return model
+
+
+# =========================
+# HOME ROUTE
+# =========================
+@app.route("/")
+def home():
+    return "EnerCrypt AI Backend Running"
+
+
+# =========================
+# GET DATA API
+# =========================
+@app.route("/data")
+def get_data():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM energy_data")
+    rows = cursor.fetchall()
+
+    conn.close()
+
+    return jsonify(rows)
+
+
+# =========================
+# PREDICTION API (AI FEATURE)
+# =========================
+@app.route("/predict", methods=["POST"])
+def predict():
+    data = request.get_json()
+    units = data.get("units")
+
+    if units is None:
+        return jsonify({"error": "Units not provided"}), 400
+
+    model = train_model()
+
+    if model is None:
+        return jsonify({"error": "Not enough data to train model"}), 400
+
+    predicted_bill = model.predict(np.array([[units]]))
+
+    return jsonify({
+        "units": units,
+        "predicted_bill": round(float(predicted_bill[0]), 2)
+    })
+
+
+# =========================
+# START SERVER
+# =========================
+if __name__ == "__main__":
+    init_db()
+    insert_sample_data()
+    app.run(host="0.0.0.0", port=5000, debug=True)
